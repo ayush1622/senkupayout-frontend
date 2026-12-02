@@ -64,7 +64,7 @@
     $('publicPresets').innerHTML=presets.map(n=>{
       const actual=presetAmount(m,n),valid=actual!==null&&actual>=m.minAmount&&actual<=m.maxAmount;
       // Quick amount cards intentionally show NO fee or checkout-charge label.
-      // The selected payment's exact allowed amount is still sent to BytePayout.
+      // The selected payment's exact allowed amount is still sent to the provider.
       return `<button type="button" class="amount-preset" data-amount="${actual ?? ''}" ${valid?'':'disabled'}><strong>${fmt(n)}</strong>${!valid?'<span>Unavailable</span>':''}</button>`;
     }).join('');
     $('publicPresets').querySelectorAll('[data-amount]').forEach(b=>b.onclick=()=>{
@@ -99,7 +99,7 @@
     $('publicTracking').innerHTML=`<div class="card public-tracker">
       <div class="label">DEPOSIT REFERENCE</div><div class="small muted" style="overflow-wrap:anywhere;margin-top:5px">${escape(info.reference)}</div>
       <h2 class="${status==='SUCCEEDED'?'public-success':'public-processing'}">${escape(text[status]||status)}</h2>
-      <p class="small muted">${finished ? status==='SUCCEEDED'?'BytePayout has confirmed the payment. The recipient account will reflect the verified credit.':'This checkout is closed. You can create another payment if needed.' : 'Use the provider checkout link to pay. This page checks payment status without requiring a SenkuPayout login.'}</p>
+      <p class="small muted">${finished ? status==='SUCCEEDED'?'Payment confirmed. The recipient account will reflect the verified credit.':'This checkout is closed. You can create another payment if needed.' : 'Use the provider checkout link to pay. This page checks payment status without requiring a SenkuPayout login.'}</p>
       <p class="small muted">Amount: <strong>${fmt(info.amount)}</strong> · Method: <strong>${escape(info.method)}</strong></p>
       ${!finished?`<div class="payment-actions">${checkout?`<a class="btn btn-primary" href="${escape(checkout)}" target="_blank" rel="noopener noreferrer">Open payment checkout ↗</a><button type="button" class="btn btn-outline" id="copyGuestCheckout">Copy checkout link</button>`:''}</div>
       ${info.tag?`<div class="notice">Payment tag: <strong>${escape(info.tag)}</strong></div>`:''}

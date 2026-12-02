@@ -91,7 +91,7 @@ function txTable(rows, admin=false){
 }
 
 // This cannot approve a payment from a screenshot; the backend rechecks the
-// actual BytePayout deposit with verified reference, method, amount and owner.
+// actual provider deposit with verified reference, method, amount and owner.
 function wirePaymentReconcile(){
   content.querySelectorAll('[data-refresh-payments]').forEach(button=>{
     button.onclick=async()=>{
@@ -102,7 +102,7 @@ function wirePaymentReconcile(){
         const path=me.role==='ADMIN'?'/api/finance/admin/reconcile-deposits':'/api/finance/reconcile-deposits';
         let found=0, checked=0, updated=0, failed=0, eligible=0;
         // Several short batches cover older pending payments without exceeding
-        // BytePayout's API limit or risking a long HTTP timeout.
+        // provider API rate limits or risking a long HTTP timeout.
         for(let batch=0;batch<(me.role==='ADMIN'?4:3);batch++){
           const data=await api(path,{method:'POST'});
           const r=data.reconciliation||{};
@@ -123,7 +123,7 @@ async function renderHome(){
   if(me.role==='ADMIN')return renderAdminHome();
   const d=await api('/api/finance/dashboard');
   content.innerHTML=`${pageHead(`Good ${new Date().getHours()<12?'morning':new Date().getHours()<18?'afternoon':'evening'}, ${me.displayName||me.username}`,'Your SenkuPayout overview.')}
-  <div style="display:flex;justify-content:flex-end;margin-bottom:10px"><button class="btn btn-outline btn-sm" data-refresh-payments>Check BytePayout payments</button></div><div class="balance-grid"><section class="blue-hero"><div class="tiny" style="opacity:.8;font-weight:800">AVAILABLE BALANCE</div><div class="amount-large">${moneyFmt(d.wallet.available)}</div><div class="quick-actions">${(NAV[me.role]||[]).filter(x=>['deposit','withdraw','cashout','transactions'].includes(x[0])).map(([v,i,l])=>`<button class="quick" data-go="${v}"><div style="font-size:20px">${i}</div><strong>${l}</strong></button>`).join('')}</div></section><div class="stat-stack"><div class="card stat-card"><div class="stat-label">Pending</div><div class="stat-value">${d.pendingCount}</div></div><div class="card stat-card"><div class="stat-label">This month</div><div class="stat-value">${moneyFmt(d.thisMonth)}</div></div></div></div>
+  <div style="display:flex;justify-content:flex-end;margin-bottom:10px"><button class="btn btn-outline btn-sm" data-refresh-payments>Refresh payment statuses</button></div><div class="balance-grid"><section class="blue-hero"><div class="tiny" style="opacity:.8;font-weight:800">AVAILABLE BALANCE</div><div class="amount-large">${moneyFmt(d.wallet.available)}</div><div class="quick-actions">${(NAV[me.role]||[]).filter(x=>['deposit','withdraw','cashout','transactions'].includes(x[0])).map(([v,i,l])=>`<button class="quick" data-go="${v}"><div style="font-size:20px">${i}</div><strong>${l}</strong></button>`).join('')}</div></section><div class="stat-stack"><div class="card stat-card"><div class="stat-label">Pending</div><div class="stat-value">${d.pendingCount}</div></div><div class="card stat-card"><div class="stat-label">This month</div><div class="stat-value">${moneyFmt(d.thisMonth)}</div></div></div></div>
   <section class="card card-pad" style="margin-top:18px"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px"><div><div class="section-title">Recent activity</div><div class="small muted">Latest balance activity</div></div><button class="btn btn-outline btn-sm" data-go="transactions">See all →</button></div>${txTable(d.recent)}</section>`;
   content.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>location.hash=b.dataset.go);
   wirePaymentReconcile();
@@ -133,14 +133,14 @@ async function renderAdminHome(){
   const d=await api('/api/admin/dashboard');
   content.innerHTML=`${pageHead('Admin dashboard','Manage SenkuPayout accounts, transactions and operations.')}
   <div class="grid4"><div class="card stat-card"><div class="stat-label">Agents</div><div class="stat-value">${d.agents}</div></div><div class="card stat-card"><div class="stat-label">Users</div><div class="stat-value">${d.users}</div></div><div class="card stat-card"><div class="stat-label">Pending deposits</div><div class="stat-value">${d.pendingDeposits}</div></div><div class="card stat-card"><div class="stat-label">Approved deposits</div><div class="stat-value">${d.approvedDeposits}</div></div></div>
-  <div class="grid3" style="margin-top:14px"><div class="card stat-card"><div class="stat-label">Month volume</div><div class="stat-value">${moneyFmt(d.monthVolume)}</div></div><div class="card stat-card"><div class="stat-label">Agent commissions</div><div class="stat-value">${moneyFmt(d.agentCommissions)}</div></div><div class="card stat-card"><div class="stat-label">Site fees before BytePayout costs</div><div class="stat-value">${moneyFmt(d.estimatedPlatformRevenue)}</div></div></div>
-  <section class="card card-pad" style="margin-top:18px"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px"><div class="section-title">Recent transactions</div><button class="btn btn-outline btn-sm" data-refresh-payments>Check BytePayout payments</button></div>${txTable(d.recent,true)}</section>`;
+  <div class="grid3" style="margin-top:14px"><div class="card stat-card"><div class="stat-label">Month volume</div><div class="stat-value">${moneyFmt(d.monthVolume)}</div></div><div class="card stat-card"><div class="stat-label">Agent commissions</div><div class="stat-value">${moneyFmt(d.agentCommissions)}</div></div><div class="card stat-card"><div class="stat-label">Estimated site fees (before processing costs)</div><div class="stat-value">${moneyFmt(d.estimatedPlatformRevenue)}</div></div></div>
+  <section class="card card-pad" style="margin-top:18px"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px"><div class="section-title">Recent transactions</div><button class="btn btn-outline btn-sm" data-refresh-payments>Refresh payment statuses</button></div>${txTable(d.recent,true)}</section>`;
   wirePaymentReconcile();
 }
 
 // The server's deposit fee precedence: account override first, method fallback.
 // This is the fee deducted from the account balance credit, not the separate
-// BytePayout merchant processing fee.
+// payment provider processing fee.
 function depositEffectiveFeeBps(method) {
   const accountFee = Number(me?.depositFeeBps);
   return Number.isFinite(accountFee) && accountFee >= 0
@@ -176,7 +176,7 @@ function showDepositTracking(info){
   const tag=info.tag||t.metadata?.tag||'';
   const email=info.tagEmail||t.metadata?.tagEmail||'';
   const expiry=info.expiresAt||t.metadata?.expiresAt;
-  panel.innerHTML=`<div class="card card-pad payment-tracker"><div class="tiny muted">PAYMENT REFERENCE · ${escapeHtml(ref)}</div><h2 style="margin:10px 0">${escapeHtml(depositStatusText(status))}</h2><p class="small muted" id="depositStatusMsg">${status==='SUCCEEDED'?'Your deposit has been confirmed by BytePayout. The credited balance is now available.':status==='PENDING'||status==='CREATED'?'The backend checks BytePayout for confirmation. Keep this page open or return later to view the status.':'This deposit is closed. Please start a new deposit if you still want to pay.'}</p>${!done ? `<div class="payment-actions">${checkoutUrl?`<a class="btn btn-primary" href="${escapeHtml(checkoutUrl)}" target="_blank" rel="noopener noreferrer">Open payment checkout ↗</a><button type="button" class="btn btn-outline" id="copyPaymentLink">Copy payment link</button>`:''}${tag?`<div class="notice">Payment tag: <strong>${escapeHtml(tag)}</strong></div>`:''}${email?`<div class="notice">Payment email: <strong>${escapeHtml(email)}</strong></div>`:''}</div>`:''}${expiry?`<p class="tiny muted">Provider expiration: ${escapeHtml(dateFmt(expiry))}</p>`:''}<div class="small muted">Amount: ${moneyFmt(t.amount)} · Method: ${escapeHtml(t.method||'—')} · Status: <strong>${escapeHtml(status)}</strong></div><div class="payment-actions"><button type="button" class="btn btn-outline" id="newDepositBtn">New deposit</button></div></div>`;
+  panel.innerHTML=`<div class="card card-pad payment-tracker"><div class="tiny muted">PAYMENT REFERENCE · ${escapeHtml(ref)}</div><h2 style="margin:10px 0">${escapeHtml(depositStatusText(status))}</h2><p class="small muted" id="depositStatusMsg">${status==='SUCCEEDED'?'Your payment has been verified. The credited balance is now available.':status==='PENDING'||status==='CREATED'?'We are checking your payment securely. Keep this page open or return later to view the status.':'This deposit is closed. Please start a new deposit if you still want to pay.'}</p>${!done ? `<div class="payment-actions">${checkoutUrl?`<a class="btn btn-primary" href="${escapeHtml(checkoutUrl)}" target="_blank" rel="noopener noreferrer">Open payment checkout ↗</a><button type="button" class="btn btn-outline" id="copyPaymentLink">Copy payment link</button>`:''}${tag?`<div class="notice">Payment tag: <strong>${escapeHtml(tag)}</strong></div>`:''}${email?`<div class="notice">Payment email: <strong>${escapeHtml(email)}</strong></div>`:''}</div>`:''}${expiry?`<p class="tiny muted">Provider expiration: ${escapeHtml(dateFmt(expiry))}</p>`:''}<div class="small muted">Amount: ${moneyFmt(t.amount)} · Method: ${escapeHtml(t.method||'—')} · Status: <strong>${escapeHtml(status)}</strong></div><div class="payment-actions"><button type="button" class="btn btn-outline" id="newDepositBtn">New deposit</button></div></div>`;
   const copy=panel.querySelector('#copyPaymentLink');if(copy)copy.onclick=async()=>{try{await navigator.clipboard.writeText(checkoutUrl);toast('Payment link copied.')}catch{toast('Unable to copy. Open the checkout link instead.',true)}};
   panel.querySelector('#newDepositBtn').onclick=()=>{clearDepositPolling();sessionStorage.removeItem('senku_deposit_reference');currentDepositRequest=null;renderDeposit()};
   if(done){clearDepositPolling();sessionStorage.removeItem('senku_deposit_reference')}
@@ -203,7 +203,7 @@ async function renderDeposit(){
   clearDepositPolling();
   const [m,w]=await Promise.all([api('/api/finance/methods'),api('/api/finance/wallet')]);
   methodsCache=m.methods;selectedMethod=methodsCache[0]?.code||null;
-  content.innerHTML=`${pageHead('Add funds','Generate a BytePayout deposit link and track its confirmation.')}
+  content.innerHTML=`${pageHead('Add funds','Generate a secure payment link and track its status.')}
   ${['AGENT','USER'].includes(me.role) ? `<section id="publicSharePanel" class="card card-pad public-link-panel" style="margin-bottom:16px"><div class="label">YOUR PUBLIC DEPOSIT LINK</div><div class="small muted" style="margin:7px 0">Loading your shareable link…</div></section>` : ''}
   <div class="soft-hero" style="margin-bottom:14px"><div class="tiny muted" style="font-weight:900">STEP 1 · CREATE PAYMENT</div><h2 style="margin:8px 0 0">Choose method & amount</h2></div>
   <div class="grid2"><section class="card card-pad"><div class="label" style="margin-bottom:11px">PAYMENT METHOD</div><div id="methodGrid" class="method-grid">${methodsCache.map((x,i)=>`<button class="method-card ${i===0?'active':''}" data-method="${x.code}"><strong>${escapeHtml(x.label)}</strong><span>${depositFeeRateLabel(x)} fee</span></button>`).join('')}</div>
@@ -263,7 +263,7 @@ async function renderDeposit(){
 }
 
 // The public checkout URL is owned by the authenticated account, not the browser.
-// Dashboard does not expose account IDs or BytePayout credentials to visitors.
+// Dashboard does not expose account IDs or provider credentials to visitors.
 async function loadPublicDepositLink() {
   const panel=document.getElementById('publicSharePanel');
   if(!panel) return;
@@ -304,14 +304,14 @@ async function renderWithdraw(){
   const [w,policy,history]=await Promise.all([api('/api/finance/wallet'),api('/api/finance/payout-options'),api('/api/finance/transactions?type=WITHDRAWAL')]);
   let requestKey=crypto.randomUUID();
   const networkEntries=Object.entries(policy.networks);
-  content.innerHTML=`${pageHead('USDT withdrawal','Agent-only withdrawal requests — processed manually by SenkuPayout admin.')}
-  <section class="soft-hero"><div class="grid2"><div><div class="tiny muted">AVAILABLE BALANCE</div><div class="amount-large" style="color:var(--blue)">${moneyFmt(w.wallet.available)}</div><div class="small muted">Funds on hold: ${moneyFmt(w.wallet.pending)}</div></div><div><div class="tiny muted">MANUAL WITHDRAWAL</div><h2>Withdraw USDT</h2><p class="small muted">Minimum $${policy.withdrawalMin}. Requests are reviewed manually. This is NOT an automatic BytePayout withdrawal.</p></div></div></section>
+  content.innerHTML=`${pageHead('USDT withdrawal','Request a USDT transfer from your available balance.')}
+  <section class="soft-hero"><div class="grid2"><div><div class="tiny muted">AVAILABLE BALANCE</div><div class="amount-large" style="color:var(--blue)">${moneyFmt(w.wallet.available)}</div><div class="small muted">Funds on hold: ${moneyFmt(w.wallet.pending)}</div></div><div><div class="tiny muted">USDT WITHDRAWAL</div><h2>Withdraw USDT</h2><p class="small muted">Minimum $${policy.withdrawalMin}. Withdrawal requests are reviewed before funds are transferred.</p></div></div></section>
   <section class="card card-pad" style="margin-top:16px"><form id="withdrawForm" class="stack">
     <div class="grid2"><label class="field"><span class="label">Amount to receive (USD equivalent)</span><input id="wdAmount" class="input" type="number" min="${policy.withdrawalMin}" max="10000" step="0.01" placeholder="50.00" required></label>
       <label class="field"><span class="label">USDT network</span><select id="wdNetwork" class="select">${networkEntries.map(([code,v])=>`<option value="${escapeHtml(code)}">${escapeHtml(v.label)} — ${moneyFmt(v.fee)} fee</option>`).join('')}</select></label></div>
     <label class="field"><span class="label">Receiving USDT wallet address</span><input id="wdDest" class="input" maxlength="120" autocomplete="off" placeholder="0x... (BEP-20/ERC-20)" required></label>
     <div id="wdQuote" class="notice">Enter an amount to calculate the total hold.</div>
-    <div class="notice"><strong>Manual processing:</strong> Submit a request, receive a reference, and await admin review. Funds are held from your SenkuPayout wallet. Request details, including the public receiving address, go to the admin dashboard and private Telegram admin chat. No cryptocurrency is sent automatically. Never share a private key or seed phrase.</div>
+    <div class="notice"><strong>Before you submit:</strong> Confirm your wallet address and network. The total amount, including fees, will be reserved from your available balance while our payout team reviews the request. You will receive a tracking reference and can follow its status in Withdrawal requests. Never share your private key or recovery phrase.</div>
     <button class="btn btn-primary" id="wdSubmit">Request USDT withdrawal</button>
   </form></section><section class="card card-pad" style="margin-top:16px"><div class="section-title" style="margin-bottom:14px">Withdrawal requests</div>${agentPayoutRows(history.transactions)}</section>`;
   const form=document.getElementById('withdrawForm'), q=document.getElementById('wdQuote');
@@ -337,14 +337,14 @@ async function renderCashout(){
   const [w,policy,history]=await Promise.all([api('/api/finance/wallet'),api('/api/finance/payout-options'),api('/api/finance/transactions?type=CASHOUT')]);
   let requestKey=crypto.randomUUID();
   const methods=Object.entries(policy.cashoutMethods);
-  content.innerHTML=`${pageHead('Player cashout','Agent-only player cashout requests — manually handled by SenkuPayout admin.')}
-  <section class="soft-hero"><div class="grid2"><div><div class="tiny muted">AVAILABLE BALANCE</div><div class="amount-large" style="color:var(--blue)">${moneyFmt(w.wallet.available)}</div><div class="small muted">Funds on hold: ${moneyFmt(w.wallet.pending)}</div></div><div><div class="tiny muted">PLAYER CASHOUT</div><h2>Request player payment</h2><p class="small muted">Minimum $${policy.cashoutMin}. Chime, Cash App, PayPal and Venmo. Admin will send funds manually.</p></div></div></section>
+  content.innerHTML=`${pageHead('Player cashout','Request a payment to a supported recipient account.')}
+  <section class="soft-hero"><div class="grid2"><div><div class="tiny muted">AVAILABLE BALANCE</div><div class="amount-large" style="color:var(--blue)">${moneyFmt(w.wallet.available)}</div><div class="small muted">Funds on hold: ${moneyFmt(w.wallet.pending)}</div></div><div><div class="tiny muted">PLAYER CASHOUT</div><h2>Request player payment</h2><p class="small muted">Minimum $${policy.cashoutMin}. Chime, Cash App, PayPal and Venmo. Our payouts team reviews requests before processing.</p></div></div></section>
   <section class="card card-pad" style="margin-top:16px"><form id="cashoutForm" class="stack">
     <div class="grid2"><label class="field"><span class="label">Amount player should receive (USD)</span><input id="coAmount" class="input" type="number" min="${policy.cashoutMin}" max="10000" step="0.01" placeholder="30.00" required></label>
     <label class="field"><span class="label">Payment platform</span><select id="coMethod" class="select">${methods.map(([code,v])=>`<option value="${escapeHtml(code)}">${escapeHtml(v.label)} — ${v.flatFee?usd(v.flatFee)+' flat fee':v.ratePercent+'% fee'}</option>`).join('')}</select></label></div>
     <label class="field"><span class="label" id="coDestLabel">Player tag / username</span><input id="coDest" class="input" maxlength="180" autocomplete="off" placeholder="Recipient tag or handle" required></label>
     <div id="coQuote" class="notice">Enter an amount to calculate the total hold.</div>
-    <div class="notice"><strong>Manual processing:</strong> We forward the information you enter to the admin dashboard and a private Telegram admin chat. No cashout is sent through BytePayout's API. Double-check the recipient details.</div>
+    <div class="notice"><strong>Before you submit:</strong> Check the recipient's details carefully. The requested amount and fee will be reserved from your available balance while our payout team reviews the request. You'll receive a tracking reference and can follow its status in Cashout requests.</div>
     <button class="btn btn-primary" id="coSubmit">Request player cashout</button>
   </form></section><section class="card card-pad" style="margin-top:16px"><div class="section-title" style="margin-bottom:14px">Cashout requests</div>${agentPayoutRows(history.transactions)}</section>`;
   const form=document.getElementById('cashoutForm'),q=document.getElementById('coQuote');
@@ -376,7 +376,7 @@ async function renderRecharge(){
 async function renderTransactions(){
   const endpoint=me.role==='ADMIN'?'/api/finance/admin/transactions':'/api/finance/transactions';
   const d=await api(endpoint);
-  content.innerHTML=`${pageHead('Transactions','Every deposit and commission in one place.')}<section class="soft-hero" style="margin-bottom:16px"><div class="tiny muted">TRANSACTIONS</div><h2 style="margin:7px 0">Your payment history</h2><p class="small muted">Records are generated by the backend, not the browser.</p><button class="btn btn-outline btn-sm" style="margin-top:12px" data-refresh-payments>Check BytePayout payments</button></section><section class="card card-pad">${txTable(d.transactions,me.role==='ADMIN')}</section>`;
+  content.innerHTML=`${pageHead('Transactions','Every deposit and commission in one place.')}<section class="soft-hero" style="margin-bottom:16px"><div class="tiny muted">TRANSACTIONS</div><h2 style="margin:7px 0">Your payment history</h2><p class="small muted">Records are generated by the backend, not the browser.</p><button class="btn btn-outline btn-sm" style="margin-top:12px" data-refresh-payments>Refresh payment statuses</button></section><section class="card card-pad">${txTable(d.transactions,me.role==='ADMIN')}</section>`;
   wirePaymentReconcile();
 }
 
@@ -467,7 +467,7 @@ async function renderPayouts(){
   const d=await api('/api/finance/admin/transactions');
   const rows=d.transactions.filter(t=>['WITHDRAWAL','CASHOUT'].includes(t.type));
   const pending=rows.filter(t=>t.status==='PENDING').length;
-  content.innerHTML=`${pageHead('Payout requests','Review agent-only requests and process them manually in BytePayout or your payment account.')}
+  content.innerHTML=`${pageHead('Payout requests','Review agent payout requests and record the outcome after each transfer.')}
   <section class="soft-hero" style="margin-bottom:16px"><div class="tiny muted">PENDING MANUAL PAYOUTS</div><h2>${pending} request(s) awaiting action</h2><p class="small muted">First complete the real transfer, then enter its external transaction reference and Mark Paid. Reject refunds all held funds.</p><button type="button" id="testTgBtn" class="btn btn-outline btn-sm">Send test Telegram alert</button></section>
   <section class="card card-pad">${rows.length?`<div class="table-wrap"><table><thead><tr><th>Agent</th><th>Type</th><th>Receive</th><th>Fee</th><th>Total Held</th><th>Method</th><th>Destination</th><th>Status</th><th>Telegram</th><th>Reference</th><th>Actions</th></tr></thead><tbody>${rows.map(t=>`<tr><td>${escapeHtml(t.owner?.username||'')}</td><td>${escapeHtml(t.type)}</td><td>${moneyFmt(t.net)}</td><td>${moneyFmt(t.fee)}</td><td>${moneyFmt(t.amount)}</td><td>${escapeHtml(t.method||'—')}</td><td style="max-width:190px;overflow-wrap:anywhere">${escapeHtml(t.destination||'—')}</td><td>${statusPill(t.status)}</td><td>${t.payoutAlert?.sentAt?'<span class="pill good">Sent</span>':'<span class="pill warn">Unsent</span>'}</td><td class="tiny">${escapeHtml(t.reference)}</td><td>${t.status==='PENDING'?`<div class="row-actions"><button class="btn btn-good btn-sm" data-paid="${escapeHtml(t.id)}">Mark Paid</button><button class="btn btn-danger btn-sm" data-reject="${escapeHtml(t.id)}">Reject</button>${!t.payoutAlert?.sentAt?`<button class="btn btn-outline btn-sm" data-notify="${escapeHtml(t.id)}">Retry alert</button>`:''}</div>`:'—'}</td></tr>`).join('')}</tbody></table></div>`:'<div class="notice">No agent payout requests yet.</div>'}</section>`;
   document.getElementById('testTgBtn').onclick=async()=>{try{await api('/api/finance/admin/telegram/test',{method:'POST'});toast('Test message sent to Telegram.')}catch(err){toast(err.message,true)}};
@@ -526,7 +526,7 @@ async function renderAudit(){const d=await api('/api/admin/audit');content.inner
 
 function renderGuide(){
   content.innerHTML=`${pageHead('Guide','SenkuPayout role and transaction workflow reference.')}
-  <div class="stack"><div class="guide-card"><h3>Account hierarchy</h3><div class="codebox">ADMIN\n├── AGENT\n│   ├── USER\n│   └── USER\n└── DIRECT USER\n    └── EMPLOYEE</div><p class="small muted">Only ADMIN can create AGENT accounts. AGENT can create USER accounts assigned to that agent and cannot view or manage those users’ balances. USER can create EMPLOYEE accounts. EMPLOYEE can create deposits for their parent user. Admin may view a User’s employees from the User Manage tab, but employee accounts are read-only for Admin. There is no public registration route.</p></div><div class="guide-card"><h3>Payment flow</h3><div class="codebox">Browser → SenkuPayout API → Provider adapter → Hosted checkout\nProvider confirmation/webhook → backend verification → transaction succeeds → wallet credit → optional agent commission</div></div><div class="guide-card"><h3>Gateway integration</h3><p class="small muted">BytePayout is integrated for real deposits. Configure BYTEPAYOUT_API_KEY and BYTEPAYOUT_WEBHOOK_SECRET on the backend, and verify deposit confirmations in the transaction screen. Only agents can request manual USDT withdrawals and player cashouts. The backend sends a Telegram alert and holds the funds until admin manually marks paid or rejects. Deposits continue through BytePayout's API. Telegram alerts do not transfer funds.</p></div><div class="guide-card"><h3>No image assets</h3><p class="small muted">This project uses CSS, text and native browser UI only. There are no PNG/JPG/WebP image assets and no external font or icon package in the frontend.</p></div></div>`;
+  <div class="stack"><div class="guide-card"><h3>Account hierarchy</h3><div class="codebox">ADMIN\n├── AGENT\n│   ├── USER\n│   └── USER\n└── DIRECT USER\n    └── EMPLOYEE</div><p class="small muted">Only ADMIN can create AGENT accounts. AGENT can create USER accounts assigned to that agent and cannot view or manage those users’ balances. USER can create EMPLOYEE accounts. EMPLOYEE can create deposits for their parent user. Admin may view a User’s employees from the User Manage tab, but employee accounts are read-only for Admin. There is no public registration route.</p></div><div class="guide-card"><h3>Payment flow</h3><div class="codebox">Browser → SenkuPayout API → Provider adapter → Hosted checkout\nProvider confirmation/webhook → backend verification → transaction succeeds → wallet credit → optional agent commission</div></div><div class="guide-card"><h3>Payment processing</h3><p class="small muted">Deposits use a secure checkout and are credited only after verified payment confirmation. Only agents may request USDT withdrawals and player cashouts. Requested funds remain on hold while the payout team reviews the request. Admins can review, mark paid after a real transfer, or reject a payout and release the held funds. Notifications do not transfer money.</p></div><div class="guide-card"><h3>No image assets</h3><p class="small muted">This project uses CSS, text and native browser UI only. There are no PNG/JPG/WebP image assets and no external font or icon package in the frontend.</p></div></div>`;
 }
 
 async function renderCurrent(){
