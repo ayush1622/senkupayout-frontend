@@ -13,7 +13,7 @@ let currentDepositRequest = null;
 
 const NAV = {
   ADMIN: [
-    ['home','⌂','Home'],['agents','A','Agents'],['users','U','Users'],['payouts','⇧','Payout Requests'],['transactions','↻','Transactions'],['methods','◇','Payment Methods'],['support','◎','Support'],['security','◈','Security'],['audit','≡','Audit Log']
+    ['home','⌂','Home'],['agents','A','Agents'],['users','U','Users'],['payouts','⇧','Payout Requests'],['transactions','↻','Transactions'],['supplements','▤','Supplements'],['methods','◇','Payment Methods'],['support','◎','Support'],['security','◈','Security'],['audit','≡','Audit Log']
   ],
   AGENT: [
     ['home','⌂','Home'],['deposit','+','Deposit'],['withdraw','⇧','USDT Withdrawal'],['cashout','↗','Player Cashout'],['transactions','↻','Transactions'],['users','U','Users'],['support','◎','Support'],['security','◈','Security']
@@ -43,6 +43,39 @@ function closeMenu(){setMenuOpen(false)}
 function openModal(html){modalHost.innerHTML=`<div class="modal-backdrop" id="modalBg"><div class="modal">${html}</div></div>`;document.getElementById('modalBg').addEventListener('click',e=>{if(e.target.id==='modalBg')closeModal()})}
 function closeModal(){modalHost.innerHTML=''}
 window.closeModal=closeModal;
+
+const manualSupplementMethods = new Set(['chime','paypal','venmo']);
+const supplementInfoText = 'If you sent a different amount to the supplied Chime, PayPal or Venmo payment destination, submit the sender details and actual amount for review. Not all unmatched payments can be recovered. No balance is credited until the payment is verified.';
+function supplementFormHtml() { return `<form id="supplementForm" class="stack" style="margin-top:14px">
+  <div class="notice">Enter the sender name used on the payment. Collection tag and amount are optional if different from your original checkout. A submission is not payment confirmation.</div>
+  <div class="grid2"><label class="field"><span class="label">First name *</span><input class="input" name="firstName" maxlength="75" autocomplete="given-name" required placeholder="John"></label>
+  <label class="field"><span class="label">Last name *</span><input class="input" name="lastName" maxlength="75" autocomplete="family-name" required placeholder="Doe"></label></div>
+  <label class="field"><span class="label">Collection tag / recipient email (optional)</span><input class="input" name="collectionTag" maxlength="180" placeholder="The tag or email you paid"></label>
+  <label class="field"><span class="label">Amount actually sent (USD, optional)</span><input class="input" name="amount" type="number" min="0.01" max="10000" step="0.01" placeholder="5.00"></label>
+  <div class="small muted">Only include details of a payment you really sent. We review it against received payments before any balance is credited.</div>
+  <button class="btn btn-primary">Submit supplement</button></form>`; }
+function openDepositSupplement(reference, method) {
+  if(!manualSupplementMethods.has(String(method||'')))return toast('Supplements are available for Chime, PayPal and Venmo only.',true);
+  openModal(`<h3>Submit Supplement</h3><p class="small muted" style="margin-top:9px">Deposit ${escapeHtml(reference)} · ${escapeHtml(method)}</p>${supplementFormHtml()}`);
+  const form=document.getElementById('supplementForm');
+  form.onsubmit=async e=>{
+    e.preventDefault();const button=form.querySelector('button[type="submit"],button.btn-primary');button.disabled=true;
+    const data=Object.fromEntries(new FormData(form).entries());
+    try{
+      const result=await api(`/api/finance/deposits/${encodeURIComponent(reference)}/supplement`,{
+        method:'POST',body:{firstName:data.firstName,lastName:data.lastName,collectionTag:data.collectionTag,
+          amount:data.amount===''?null:Number(data.amount)}
+      });
+      closeModal();toast(result.supplement?.status==='SUBMITTED'?'Supplement submitted for review.':'Supplement received.');
+      if(activeView()==='transactions')renderTransactions();
+    }catch(err){toast(err.message,true)}finally{button.disabled=false}
+  };
+}
+content.addEventListener('click',e=>{
+  const button=e.target.closest('[data-supplement-ref]');if(!button)return;
+  openDepositSupplement(button.dataset.supplementRef,button.dataset.supplementMethod);
+});
+
 
 async function loadMe(){
   try{const data=await api('/api/auth/me');me=data.user}catch(e){location.href='login.html';return false}
@@ -87,7 +120,7 @@ document.getElementById('logoutBtn').onclick=()=>{
 
 function txTable(rows, admin=false){
   if(!rows?.length)return '<div class="notice">No transactions yet.</div>';
-  return `<div class="table-wrap"><table><thead><tr><th>Date</th>${admin?'<th>Account</th>':''}<th>Type</th><th>Method</th><th>Amount</th><th>Fee</th><th>Net</th><th>Status</th><th>Reference</th></tr></thead><tbody>${rows.map(t=>`<tr><td>${escapeHtml(dateFmt(t.createdAt))}</td>${admin?`<td><strong>${escapeHtml(t.owner?.username||'—')}</strong><div class="tiny muted">${escapeHtml(t.owner?.role||'')}</div></td>`:''}<td>${escapeHtml(t.type)}</td><td>${escapeHtml(t.method||'—')}</td><td>${moneyFmt(t.amount)}</td><td>${moneyFmt(t.fee)}</td><td>${moneyFmt(t.net)}</td><td>${t.type==='DEPOSIT' && t.status==='SUCCEEDED'?statusPill('APPROVED'):statusPill(t.status)}</td><td class="tiny">${escapeHtml(t.reference)}</td></tr>`).join('')}</tbody></table></div>`;
+  return `<div class="table-wrap"><table><thead><tr><th>Date</th>${admin?'<th>Account</th>':''}<th>Type</th><th>Method</th><th>Amount</th><th>Fee</th><th>Net</th><th>Status</th><th>Reference</th>${admin?'':'<th>Action</th>'}</tr></thead><tbody>${rows.map(t=>`<tr><td>${escapeHtml(dateFmt(t.createdAt))}</td>${admin?`<td><strong>${escapeHtml(t.owner?.username||'—')}</strong><div class="tiny muted">${escapeHtml(t.owner?.role||'')}</div></td>`:''}<td>${escapeHtml(t.type)}</td><td>${escapeHtml(t.method||'—')}</td><td>${moneyFmt(t.amount)}</td><td>${moneyFmt(t.fee)}</td><td>${moneyFmt(t.net)}</td><td>${t.type==='DEPOSIT' && t.status==='SUCCEEDED'?statusPill('APPROVED'):statusPill(t.status)}</td><td class="tiny">${escapeHtml(t.reference)}</td>${admin?'':`<td>${t.type==='DEPOSIT'&&['chime','paypal','venmo'].includes(t.method)&&t.status!=='SUCCEEDED' ? `<button type="button" class="btn btn-outline btn-sm" data-supplement-ref="${escapeHtml(t.reference)}" data-supplement-method="${escapeHtml(t.method)}" ${t.supplement?.status==='SUBMITTED'?'disabled':''}>${t.supplement?.status==='SUBMITTED'?'In review':t.supplement?.status==='REJECTED'?'Resubmit supplement':'Submit supplement'}</button>`:'—'}</td>`}</tr>`).join('')}</tbody></table></div>`;
 }
 
 // This cannot approve a payment from a screenshot; the backend rechecks the
@@ -176,7 +209,7 @@ function showDepositTracking(info){
   const tag=info.tag||t.metadata?.tag||'';
   const email=info.tagEmail||t.metadata?.tagEmail||'';
   const expiry=info.expiresAt||t.metadata?.expiresAt;
-  panel.innerHTML=`<div class="card card-pad payment-tracker"><div class="tiny muted">PAYMENT REFERENCE · ${escapeHtml(ref)}</div><h2 style="margin:10px 0">${escapeHtml(depositStatusText(status))}</h2><p class="small muted" id="depositStatusMsg">${status==='SUCCEEDED'?'Your payment has been verified. The credited balance is now available.':status==='PENDING'||status==='CREATED'?'We are checking your payment securely. Keep this page open or return later to view the status.':'This deposit is closed. Please start a new deposit if you still want to pay.'}</p>${!done ? `<div class="payment-actions">${checkoutUrl?`<a class="btn btn-primary" href="${escapeHtml(checkoutUrl)}" target="_blank" rel="noopener noreferrer">Open payment checkout ↗</a><button type="button" class="btn btn-outline" id="copyPaymentLink">Copy payment link</button>`:''}${tag?`<div class="notice">Payment tag: <strong>${escapeHtml(tag)}</strong></div>`:''}${email?`<div class="notice">Payment email: <strong>${escapeHtml(email)}</strong></div>`:''}</div>`:''}${expiry?`<p class="tiny muted">Provider expiration: ${escapeHtml(dateFmt(expiry))}</p>`:''}<div class="small muted">Amount: ${moneyFmt(t.amount)} · Method: ${escapeHtml(t.method||'—')} · Status: <strong>${escapeHtml(status)}</strong></div><div class="payment-actions"><button type="button" class="btn btn-outline" id="newDepositBtn">New deposit</button></div></div>`;
+  panel.innerHTML=`<div class="card card-pad payment-tracker"><div class="tiny muted">PAYMENT REFERENCE · ${escapeHtml(ref)}</div><h2 style="margin:10px 0">${escapeHtml(depositStatusText(status))}</h2><p class="small muted" id="depositStatusMsg">${status==='SUCCEEDED'?'Your payment has been verified. The credited balance is now available.':status==='PENDING'||status==='CREATED'?'We are checking your payment securely. Keep this page open or return later to view the status.':'This deposit is closed. Please start a new deposit if you still want to pay.'}</p>${!done ? `<div class="payment-actions">${checkoutUrl?`<a class="btn btn-primary" href="${escapeHtml(checkoutUrl)}" target="_blank" rel="noopener noreferrer">Open payment checkout ↗</a><button type="button" class="btn btn-outline" id="copyPaymentLink">Copy payment link</button>`:''}${tag?`<div class="notice">Payment tag: <strong>${escapeHtml(tag)}</strong></div>`:''}${email?`<div class="notice">Payment email: <strong>${escapeHtml(email)}</strong></div>`:''}</div>`:''}${expiry?`<p class="tiny muted">Provider expiration: ${escapeHtml(dateFmt(expiry))}</p>`:''}<div class="small muted">Amount: ${moneyFmt(t.amount)} · Method: ${escapeHtml(t.method||'—')} · Status: <strong>${escapeHtml(status)}</strong></div><div class="payment-actions">${manualSupplementMethods.has(t.method)&&status!=='SUCCEEDED' ? `<button type="button" class="btn btn-outline" data-supplement-ref="${escapeHtml(ref)}" data-supplement-method="${escapeHtml(t.method)}">Submit supplement</button>`:''}<button type="button" class="btn btn-outline" id="newDepositBtn">New deposit</button></div></div>`;
   const copy=panel.querySelector('#copyPaymentLink');if(copy)copy.onclick=async()=>{try{await navigator.clipboard.writeText(checkoutUrl);toast('Payment link copied.')}catch{toast('Unable to copy. Open the checkout link instead.',true)}};
   panel.querySelector('#newDepositBtn').onclick=()=>{clearDepositPolling();sessionStorage.removeItem('senku_deposit_reference');currentDepositRequest=null;renderDeposit()};
   if(done){clearDepositPolling();sessionStorage.removeItem('senku_deposit_reference')}
@@ -207,7 +240,7 @@ async function renderDeposit(){
   ${['AGENT','USER'].includes(me.role) ? `<section id="publicSharePanel" class="card card-pad public-link-panel" style="margin-bottom:16px"><div class="label">YOUR PUBLIC DEPOSIT LINK</div><div class="small muted" style="margin:7px 0">Loading your shareable link…</div></section>` : ''}
   <div class="soft-hero" style="margin-bottom:14px"><div class="tiny muted" style="font-weight:900">STEP 1 · CREATE PAYMENT</div><h2 style="margin:8px 0 0">Choose method & amount</h2></div>
   <div class="grid2"><section class="card card-pad"><div class="label" style="margin-bottom:11px">PAYMENT METHOD</div><div id="methodGrid" class="method-grid">${methodsCache.map((x,i)=>`<button class="method-card ${i===0?'active':''}" data-method="${x.code}"><strong>${escapeHtml(x.label)}</strong><span>${depositFeeRateLabel(x)} fee</span></button>`).join('')}</div>
-  <form id="depositForm" class="stack" style="margin-top:18px"><div class="label">QUICK AMOUNTS</div><div class="deposit-amounts" id="depositPresets"></div><label class="field"><span class="label">Other amount (USD)</span><input id="depAmount" class="input" type="number" min="0.01" step="0.01" value="10" required></label><div class="small muted" id="allowedAmountInfo"></div><button id="createDepositBtn" class="btn btn-primary btn-block">Generate payment link</button></form></section>
+  <form id="depositForm" class="stack" style="margin-top:18px"><div class="label">QUICK AMOUNTS</div><div class="deposit-amounts" id="depositPresets"></div><label class="field"><span class="label">Other amount (USD)</span><input id="depAmount" class="input" type="number" min="0.01" step="0.01" value="10" required></label><div class="small muted" id="allowedAmountInfo"></div><div class="notice" style="line-height:1.6"><strong>Different payment amount?</strong> If you use Chime, PayPal or Venmo and send an amount different from your checkout, choose <strong>Submit supplement</strong> after payment to report it for manual review. Only verified received funds are credited.</div><button id="createDepositBtn" class="btn btn-primary btn-block">Generate payment link</button></form></section>
   <aside class="card card-pad"><div class="label">LIVE SUMMARY</div><div class="live-summary" style="margin-top:16px"><span>You send</span><strong id="depSend">$10.00</strong><span id="depFeeLabel">Account fee</span><span id="depFee">—</span><span>Wallet credited after payment</span><span id="depNet" style="color:var(--blue);font-weight:800">—</span><span>Current balance</span><span>${moneyFmt(w.wallet.available)}</span></div><p class="small muted" style="margin-top:13px;line-height:1.6">The account fee is deducted from the deposit amount. Your balance changes only after the payment is verified.</p></aside></div>
   <div id="depositStatusPanel" style="margin-top:16px"></div>`;
   if (['AGENT','USER'].includes(me.role)) loadPublicDepositLink();
@@ -522,6 +555,47 @@ async function renderSecurity(){
 async function start2fa(){try{const d=await api('/api/security/2fa/start',{method:'POST'});openModal(`<h3>Enable 2FA</h3><p class="small muted">In your authenticator app choose manual setup and enter this key:</p><div class="codebox">${escapeHtml(d.secret)}</div><form id="confirm2fa" class="stack" style="margin-top:14px"><input name="code" class="input" placeholder="6-digit authenticator code" required><button class="btn btn-primary">Confirm and enable</button><button type="button" class="btn btn-outline" onclick="closeModal()">Cancel</button></form>`);confirm2fa.onsubmit=async e=>{e.preventDefault();try{await api('/api/security/2fa/confirm',{method:'POST',body:{code:new FormData(confirm2fa).get('code')}});toast('2FA enabled.');closeModal();await loadMe();renderSecurity()}catch(err){toast(err.message,true)}}}catch(err){toast(err.message,true)}}
 function showDisable2fa(){openModal(`<h3>Disable 2FA</h3><form id="disable2fa" class="stack"><input name="password" type="password" class="input" placeholder="Password" required><input name="code" class="input" placeholder="Authenticator code" required><button class="btn btn-danger">Disable 2FA</button><button type="button" class="btn btn-outline" onclick="closeModal()">Cancel</button></form>`);disable2fa.onsubmit=async e=>{e.preventDefault();const body=Object.fromEntries(new FormData(disable2fa).entries());try{await api('/api/security/2fa/disable',{method:'POST',body});toast('2FA disabled.');closeModal();await loadMe();renderSecurity()}catch(err){toast(err.message,true)}}}
 
+
+async function renderSupplements(){
+  const result=await api('/api/admin/deposit-supplements');
+  const rows=result.supplements||[];
+  content.innerHTML=`${pageHead('Deposit supplements','Review payments that may have been sent with different amounts or sender information.')}
+  <div class="notice" style="margin-bottom:16px">A supplement is a customer report, not proof of receipt. Check your merchant's actual received-payment record before approving. Never approve using only the sender's entered details.</div>
+  <section class="card card-pad"><div class="table-wrap"><table><thead><tr><th>Submitted</th><th>Account</th><th>Deposit</th><th>Method</th><th>Sender</th><th>Tag / email</th><th>Claimed</th><th>Status</th><th>Review</th></tr></thead><tbody>${rows.length?rows.map(x=>`<tr><td>${escapeHtml(dateFmt(x.createdAt))}</td><td>${escapeHtml(x.transaction?.owner?.username||'—')}</td><td class="tiny">${escapeHtml(x.reference||'—')}<div class="muted">Requested: ${moneyFmt(x.transaction?.amount)}</div></td><td>${escapeHtml(x.transaction?.method||'')}</td><td>${escapeHtml(x.firstName)} ${escapeHtml(x.lastName)}</td><td>${escapeHtml(x.collectionTag||'—')}</td><td>${x.claimedAmount==null?'Not stated':moneyFmt(x.claimedAmount)}</td><td>${statusPill(x.status)}</td><td>${x.status==='SUBMITTED'?`<button class="btn btn-outline btn-sm" data-review-supplement="${escapeHtml(x.id)}">Review</button>`:`<span class="tiny muted">${escapeHtml(x.reviewNote||'Reviewed')}</span>`}</td></tr>`).join(''):'<tr><td colspan="9">No supplement submissions yet.</td></tr>'}</tbody></table></div></section>`;
+  const byId=new Map(rows.map(x=>[x.id,x]));
+  content.querySelectorAll('[data-review-supplement]').forEach(b=>b.onclick=()=>{
+    const x=byId.get(b.dataset.reviewSupplement);if(!x)return;
+    openModal(`<h3>Review Supplement</h3><div class="small muted" style="margin:9px 0">Reference: ${escapeHtml(x.reference||'')}<br>Sender: ${escapeHtml(x.firstName)} ${escapeHtml(x.lastName)}<br>Collection: ${escapeHtml(x.collectionTag||'Not provided')}<br>Requested: ${moneyFmt(x.transaction?.amount)} · Reported: ${x.claimedAmount==null?'Not provided':moneyFmt(x.claimedAmount)}</div>
+      <div class="notice">Verify the payment independently in your merchant records. Enter the actual received amount and its unique external payment ID. Confirming credits the wallet and closes the original deposit, including expired deposits.</div>
+      <form id="supplementVerify" class="stack" style="margin-top:14px">
+      <label class="field"><span class="label">Verified amount received (USD) *</span><input class="input" type="number" name="verifiedAmount" step="0.01" min="0.01" max="10000" value="${x.claimedAmount ?? ''}" required></label>
+      <label class="field"><span class="label">Actual external payment transaction ID *</span><input class="input" name="externalPaymentReference" minlength="6" maxlength="160" required></label>
+      <label class="field"><span class="label">Review note (optional)</span><input class="input" name="note" maxlength="350"></label>
+      <label class="small"><input type="checkbox" name="confirmed" required> I independently verified this specific received payment and its amount in the merchant account.</label>
+      <button class="btn btn-primary">Verified — Credit actual amount</button></form>
+      <div style="margin-top:12px"><button class="btn btn-outline" id="rejectSupplement" type="button">Reject supplement</button></div>`);
+    const f=document.getElementById('supplementVerify');
+    f.onsubmit=async e=>{
+      e.preventDefault();const data=Object.fromEntries(new FormData(f).entries());
+      if(data.confirmed!=='on')return toast('Verify the actual payment first.',true);
+      const button=f.querySelector('button');button.disabled=true;
+      try{
+        await api(`/api/admin/deposit-supplements/${encodeURIComponent(x.id)}/verify`,{
+          method:'POST',body:{verifiedAmount:Number(data.verifiedAmount),externalPaymentReference:data.externalPaymentReference,note:data.note,confirmed:true}
+        });
+        closeModal();toast('Verified received amount credited once.');renderSupplements();
+      }catch(err){toast(err.message,true)}finally{button.disabled=false}
+    };
+    document.getElementById('rejectSupplement').onclick=async()=>{
+      const reason=prompt('Reason for rejecting this supplement:');if(reason==null)return;
+      try{await api(`/api/admin/deposit-supplements/${encodeURIComponent(x.id)}/reject`,{
+        method:'POST',body:{reason}
+      });closeModal();toast('Supplement rejected. No wallet credit made.');renderSupplements();}
+      catch(err){toast(err.message,true)}
+    };
+  });
+}
+
 async function renderAudit(){const d=await api('/api/admin/audit');content.innerHTML=`${pageHead('Audit log','Recent administrative and security actions.')}<section class="card card-pad"><div class="table-wrap"><table><thead><tr><th>Date</th><th>Actor</th><th>Action</th><th>Target</th><th>IP</th></tr></thead><tbody>${d.logs.map(x=>`<tr><td>${escapeHtml(dateFmt(x.createdAt))}</td><td>${escapeHtml(x.actor?.username||'system')}</td><td>${escapeHtml(x.action)}</td><td>${escapeHtml(x.target||'—')}</td><td>${escapeHtml(x.ip||'—')}</td></tr>`).join('')}</tbody></table></div></section>`}
 
 function renderGuide(){
@@ -535,7 +609,7 @@ async function renderCurrent(){
   content.innerHTML='<div class="notice">Loading…</div>';
   const allowed=(NAV[me.role]||[]).map(x=>x[0]).concat('guide');if(!allowed.includes(view)){location.hash='home';return}
   try{
-    const map={home:renderHome,deposit:renderDeposit,withdraw:renderWithdraw,cashout:renderCashout,recharge:renderRecharge,transactions:renderTransactions,agents:renderAgents,users:renderUsers,employees:renderEmployees,payouts:renderPayouts,methods:renderMethods,support:renderSupport,security:renderSecurity,audit:renderAudit,guide:renderGuide};
+    const map={home:renderHome,deposit:renderDeposit,withdraw:renderWithdraw,cashout:renderCashout,recharge:renderRecharge,transactions:renderTransactions,supplements:renderSupplements,agents:renderAgents,users:renderUsers,employees:renderEmployees,payouts:renderPayouts,methods:renderMethods,support:renderSupport,security:renderSecurity,audit:renderAudit,guide:renderGuide};
     await map[view]();
   }catch(err){if(err.status===401){location.href='login.html';return}content.innerHTML=`${pageHead('Something went wrong')}<div class="notice bad">${escapeHtml(err.message)}</div>`}
 }

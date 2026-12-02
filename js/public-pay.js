@@ -86,6 +86,40 @@
     if(methods.length) chooseMethod(methods[0].code);
     $('publicFormArea').classList.remove('hidden');
   }
+
+  const manualMethods=new Set(['chime','paypal','venmo']);
+  function openSupplementForm() {
+    if(!activeDeposit?.reference||!activeDeposit?.access||!manualMethods.has(activeDeposit.method))return;
+    const backdrop=document.createElement('div');backdrop.className='public-supplement-backdrop';
+    backdrop.innerHTML=`<div class="public-supplement-modal" role="dialog" aria-modal="true" aria-label="Submit supplement"><div class="public-supplement-header"><h3>Submit Supplement</h3><button type="button" class="btn btn-outline" id="closeSupplement" aria-label="Close">×</button></div>
+      <p class="small muted">Enter the sender's first and last name. Collection tag and actual amount are optional, especially if different from the original checkout.</p>
+      <form id="publicSupplementForm" class="stack">
+      <label class="field"><span class="label">First name *</span><input class="input" name="firstName" maxlength="75" autocomplete="given-name" placeholder="John" required></label>
+      <label class="field"><span class="label">Last name *</span><input class="input" name="lastName" maxlength="75" autocomplete="family-name" placeholder="Doe" required></label>
+      <label class="field"><span class="label">Collection tag or payment email (optional)</span><input class="input" name="collectionTag" maxlength="180" placeholder="Tag or email you actually paid"></label>
+      <label class="field"><span class="label">Amount actually sent (optional)</span><input class="input" name="amount" type="number" min="0.01" max="10000" step="0.01" placeholder="5.00"></label>
+      <p class="small muted">Submission does not confirm payment. A team member checks the actual received payment before any account credit.</p>
+      <div id="publicSupplementError" role="alert" class="small" style="color:#b42318"></div>
+      <button type="submit" class="btn btn-primary btn-block">Submit supplement</button></form></div>`;
+    document.body.appendChild(backdrop);
+    const dismiss=()=>backdrop.remove();
+    backdrop.querySelector('#closeSupplement').onclick=dismiss;
+    backdrop.addEventListener('click',e=>{if(e.target===backdrop)dismiss()});
+    const form=backdrop.querySelector('#publicSupplementForm');
+    form.onsubmit=async e=>{
+      e.preventDefault();const data=Object.fromEntries(new FormData(form).entries());
+      const submit=form.querySelector('[type="submit"]');submit.disabled=true;
+      try{
+        const result=await api(`/api/public/deposits/${encodeURIComponent(activeDeposit.reference)}/supplement`,{
+          method:'POST',body:{access:activeDeposit.access,firstName:data.firstName,lastName:data.lastName,
+            collectionTag:data.collectionTag,amount:data.amount===''?null:Number(data.amount)}
+        });
+        activeDeposit.supplementStatus=result.supplement?.status||'SUBMITTED';persist();dismiss();showTracking();
+      }catch(err){backdrop.querySelector('#publicSupplementError').textContent=err.message;}
+      finally{submit.disabled=false}
+    };
+  }
+
   function persist() {if(activeDeposit)sessionStorage.setItem(storageKey,JSON.stringify(activeDeposit))}
   function showTracking() {
     if(!activeDeposit) return;
@@ -106,12 +140,14 @@
       ${info.tagEmail?`<div class="notice">Payment email: <strong>${escape(info.tagEmail)}</strong></div>`:''}
       `:''}
       ${info.expiresAt?`<p class="small muted">Provider expiration: ${escape(new Date(info.expiresAt).toLocaleString())}</p>`:''}
+      ${manualMethods.has(info.method)&&status!=='SUCCEEDED'?`<div class="notice"><strong>Different amount or tag?</strong> If you already paid through the supplied destination, submit the sender details for review. A supplement does not guarantee a credit.</div><div class="payment-actions"><button type="button" id="publicSupplement" class="btn btn-outline" ${info.supplementStatus==='SUBMITTED'?'disabled':''}>${info.supplementStatus==='SUBMITTED'?'Supplement submitted — awaiting review':'Submit supplement'}</button></div>`:''}
       <div class="payment-actions"><button type="button" id="publicNewPayment" class="btn btn-outline">Create another deposit</button></div>
       </div>`;
     $('publicTracking').querySelector('#publicNewPayment').onclick=()=>{
       stopStatus();activeDeposit=null;sessionStorage.removeItem(storageKey);sessionStorage.removeItem(requestKey);
       $('publicTracking').classList.add('hidden');$('publicFormArea').classList.remove('hidden');clearError();update();
     };
+    const supplementBtn=$('publicSupplement');if(supplementBtn) supplementBtn.onclick=()=>{if(info.supplementStatus==='SUBMITTED')return;openSupplementForm()};
     const copy=$('copyGuestCheckout');if(copy) copy.onclick=async()=>{
       try{await navigator.clipboard.writeText(checkout);copy.textContent='Copied!';}
       catch{errorMessage('Copy failed. Please open the checkout link instead.');}
@@ -123,7 +159,7 @@
     if(!activeDeposit?.reference || !activeDeposit?.access) return;
     try {
       const result=await api(`/api/public/deposits/${encodeURIComponent(activeDeposit.reference)}/status`,{method:'POST',body:{access:activeDeposit.access}});
-      activeDeposit={...activeDeposit,status:result.transaction.status};persist();showTracking();
+      activeDeposit={...activeDeposit,status:result.transaction.status,supplementStatus:result.supplementStatus};persist();showTracking();
     }catch(err){console.warn('Payment confirmation temporarily unavailable:',err.message)}
   }
   function startStatus() {

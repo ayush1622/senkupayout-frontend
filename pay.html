@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow"><title>Secure Deposit · SenkuPayout</title>
-<link rel="stylesheet" href="css/app.css"><link rel="stylesheet" href="css/public-pay.css"></head>
+<link rel="stylesheet" href="css/app.css"><link rel="stylesheet" href="css/public-pay.css?v=supplement-20261202"></head>
 <body class="public-pay-page">
 <header class="public-topbar"><a class="brand" href="index.html"><span class="brand-mark"></span><span>SenkuPayout</span></a><span class="small muted">Payment link</span></header>
 <main class="public-pay-wrap">
@@ -13,7 +13,7 @@
   </div><section class="card card-pad"><div class="label">DEPOSIT AMOUNT</div>
    <div id="publicPresets" class="deposit-amounts" style="margin-top:13px"></div>
    <label class="field" style="margin-top:17px"><span class="label">Other supported amount (USD)</span><input type="number" class="input" min="0.01" step="0.01" id="publicAmount" placeholder="Select an amount" autocomplete="off" inputmode="decimal"></label>
-   <p id="publicAllowed" class="small muted" aria-live="polite"></p>
+   <p id="publicAllowed" class="small muted" aria-live="polite"></p><div class="notice" style="line-height:1.6"><strong>Sent a different amount?</strong> For Chime, PayPal and Venmo payments, you can submit the sender details and amount actually sent using <strong>Submit supplement</strong> after checkout. We review these reports and only credit verified received payments.</div>
    <button id="publicCreate" type="button" class="btn btn-primary btn-block" disabled>Generate payment link</button>
    <div class="small muted" style="margin-top:12px">Checkout is handled by the payment provider. Payment is confirmed only after the provider verifies it.</div>
   </section></div>
@@ -27,5 +27,5 @@
  <section id="publicTracking" class="hidden" aria-live="polite"></section>
  <p class="public-footer">Payments are processed by the payment provider. Keep your deposit reference until confirmed. Do not share passwords or verification codes with anyone.</p>
 </main>
-<script src="js/config.js"></script><script src="js/public-pay.js?v=payout-copy-20261202"></script>
+<script src="js/config.js"></script><script src="js/public-pay.js?v=supplement-20261202"></script>
 </body></html>

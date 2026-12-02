@@ -7,3 +7,8 @@
 .public-link-panel{border-color:#c5defb;background:linear-gradient(125deg,#f0f7ff,#fff)}.public-link-row{display:flex;gap:8px;align-items:center}.public-link-row .input{flex:1;min-width:0}.public-link-tools{display:flex;flex-wrap:wrap;align-items:center;gap:9px;margin-top:11px}.public-link-tools .small{margin-right:auto}
 @media(max-width:800px){.public-checkout-grid{grid-template-columns:1fr}.public-side-col{position:static}.public-head h1{font-size:30px}.public-pay-wrap{padding-top:30px}}
 @media(max-width:490px){.public-pay-wrap{width:min(100% - 24px,1050px)}.public-topbar{padding:0 14px}.public-checkout-grid .card-pad{padding:17px}.public-methods{grid-template-columns:repeat(2,minmax(0,1fr))}.public-head h1{font-size:27px}.public-link-row{flex-wrap:wrap}.public-link-row .input{flex:0 0 100%}.public-link-row .btn{flex:1}}
+
+/* Customer supplement form (no login required, access bound to the specific deposit). */
+.public-supplement-backdrop{position:fixed;inset:0;z-index:1000;background:rgba(21,35,55,.53);display:flex;align-items:center;justify-content:center;padding:16px;overflow:auto}
+.public-supplement-modal{width:min(100%,490px);max-height:calc(100vh - 32px);overflow:auto;background:#fff;border:1px solid var(--line);border-radius:18px;padding:24px;box-shadow:0 22px 65px rgba(0,0,0,.23)}
+.public-supplement-header{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-bottom:10px}.public-supplement-header h3{margin:0}.public-supplement-modal .field{display:block}.public-supplement-modal .stack{display:grid;gap:13px;margin-top:16px}
