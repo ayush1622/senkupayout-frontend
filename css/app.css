@@ -85,3 +85,10 @@ a{text-decoration:none;color:inherit}button,input,select,textarea{font:inherit}b
 .public-link-panel{border-color:#bcd9ff;background:linear-gradient(120deg,#eff6ff,#fff)}
 .public-link-row{display:flex;align-items:center;flex-wrap:wrap;gap:8px}.public-link-row .input{flex:1;min-width:190px}.public-link-tools{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:12px}.public-link-tools .small{margin-right:auto}
 @media(max-width:560px){.public-link-row .input{flex-basis:100%}.public-link-row .btn{flex:1}}
+
+/* Optional agent payout QR preview; no account or payment data in the public page. */
+.payout-qr-field .input{padding:10px;background:#fff;min-height:47px}
+.payout-qr-preview{display:flex;gap:14px;align-items:center;padding:12px;border:1px solid var(--line);border-radius:12px;background:#f8fbff}
+.payout-qr-preview img{width:112px;height:112px;object-fit:contain;border-radius:9px;background:#fff;border:1px solid var(--line)}
+.payout-qr-preview .stack{min-width:0;overflow-wrap:anywhere}
+@media(max-width:490px){.payout-qr-preview img{width:88px;height:88px}}

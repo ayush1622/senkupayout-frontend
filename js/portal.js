@@ -40,8 +40,9 @@ function setMenuOpen(open){
   document.getElementById('menuBtn')?.setAttribute('aria-expanded', open ? 'true' : 'false');
 }
 function closeMenu(){setMenuOpen(false)}
-function openModal(html){modalHost.innerHTML=`<div class="modal-backdrop" id="modalBg"><div class="modal">${html}</div></div>`;document.getElementById('modalBg').addEventListener('click',e=>{if(e.target.id==='modalBg')closeModal()})}
-function closeModal(){modalHost.innerHTML=''}
+let payoutQrAdminObjectUrl = null;
+function openModal(html){if(payoutQrAdminObjectUrl){URL.revokeObjectURL(payoutQrAdminObjectUrl);payoutQrAdminObjectUrl=null;}modalHost.innerHTML=`<div class="modal-backdrop" id="modalBg"><div class="modal">${html}</div></div>`;document.getElementById('modalBg').addEventListener('click',e=>{if(e.target.id==='modalBg')closeModal()})}
+function closeModal(){if(payoutQrAdminObjectUrl){URL.revokeObjectURL(payoutQrAdminObjectUrl);payoutQrAdminObjectUrl=null;}modalHost.innerHTML=''}
 window.closeModal=closeModal;
 
 const manualSupplementMethods = new Set(['chime','paypal','venmo']);
@@ -333,6 +334,84 @@ function agentPayoutRows(rows) {
 }
 function usd(n){return moneyFmt(n)}
 function payoutSummary(amount, fee){return `Amount to receive: <strong>${usd(amount)}</strong> · Fee: <strong>${usd(fee)}</strong> · Total held: <strong>${usd(amount+fee)}</strong>`}
+// Optional recipient QR attachment for agent-only payout requests.
+// Images are resized locally and EXIF removed before sending to our secured API.
+function payoutQrField(prefix, label){
+  return `<label class="field payout-qr-field"><span class="label">${escapeHtml(label)} (optional)</span>
+    <input type="file" id="${prefix}Qr" class="input" accept="image/png,image/jpeg,image/webp" aria-describedby="${prefix}QrHelp">
+    <span id="${prefix}QrHelp" class="small muted">PNG, JPG, or WebP. Optional; your destination details above are still required.</span></label>
+    <div class="payout-qr-preview hidden" id="${prefix}QrWrap"><img id="${prefix}QrPreview" alt="Selected recipient QR preview"><div class="stack"><span id="${prefix}QrFilename" class="small muted"></span><button id="${prefix}QrClear" type="button" class="btn btn-outline btn-sm">Remove QR</button></div></div>`;
+}
+function bindPayoutQrPicker(prefix){
+  const input=document.getElementById(prefix+'Qr');
+  const wrap=document.getElementById(prefix+'QrWrap');
+  const preview=document.getElementById(prefix+'QrPreview');
+  const filename=document.getElementById(prefix+'QrFilename');
+  let previewUrl=null;
+  function reset(){
+    input.value='';wrap.classList.add('hidden');preview.removeAttribute('src');filename.textContent='';
+    if(previewUrl){URL.revokeObjectURL(previewUrl);previewUrl=null;}
+  }
+  input.addEventListener('change',()=>{
+    if(previewUrl){URL.revokeObjectURL(previewUrl);previewUrl=null;}
+    const file=input.files?.[0];
+    if(!file){reset();return;}
+    if(!['image/png','image/jpeg','image/webp'].includes(file.type) || file.size>8_000_000){
+      reset();toast('Select a PNG, JPG or WebP image under 8 MB.',true);return;
+    }
+    previewUrl=URL.createObjectURL(file);
+    preview.src=previewUrl;filename.textContent=file.name;wrap.classList.remove('hidden');
+  });
+  document.getElementById(prefix+'QrClear').onclick=reset;
+  return {input,reset};
+}
+async function payoutQrPayload(input){
+  const file=input.files?.[0];
+  if(!file)return undefined;
+  if(!['image/png','image/jpeg','image/webp'].includes(file.type) || file.size>8_000_000)
+    throw new Error('Select a PNG, JPG or WebP image smaller than 8 MB.');
+  let bitmap;
+  try { bitmap=await createImageBitmap(file); }
+  catch {throw new Error('This QR image could not be opened. Try another photo or screenshot.');}
+  try {
+    const ratio=Math.min(1,1200/Math.max(bitmap.width,bitmap.height));
+    const canvas=document.createElement('canvas');
+    canvas.width=Math.max(1,Math.round(bitmap.width*ratio));
+    canvas.height=Math.max(1,Math.round(bitmap.height*ratio));
+    const ctx=canvas.getContext('2d');
+    if(!ctx)throw new Error('Image processing is unavailable in this browser.');
+    ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);
+    let mimeType='image/png';let base64=canvas.toDataURL(mimeType).split(',')[1];
+    if(base64.length*3/4>1_500_000){
+      mimeType='image/jpeg';
+      for(const quality of [.92,.82,.7,.55]){
+        base64=canvas.toDataURL(mimeType,quality).split(',')[1];
+        if(base64.length*3/4<=1_500_000)break;
+      }
+    }
+    if(base64.length*3/4>1_500_000)throw new Error('QR image remains too large. Please crop it closer to the QR code.');
+    return {mimeType,base64};
+  } finally {bitmap.close?.();}
+}
+async function viewAdminPayoutQr(transactionId){
+  try{
+    const base=(window.SENKU_CONFIG?.API_BASE||'').replace(/\/$/,'');
+    const response=await fetch(`${base}/api/finance/admin/payouts/${encodeURIComponent(transactionId)}/qr`,{
+      headers:{Authorization:`Bearer ${window.senkuAuth.get()}`},cache:'no-store'
+    });
+    if(!response.ok){const d=await response.json().catch(()=>({}));throw new Error(d.error||'Unable to load recipient QR.');}
+    const blob=await response.blob();
+    openModal(`<h3>Recipient QR image</h3><p class="small muted">Compare this image against the destination shown in the payout request before sending money.</p>
+      <img id="adminQrImage" alt="Agent supplied QR code" style="width:min(100%,420px);display:block;margin:12px auto;border-radius:12px;border:1px solid var(--line)">
+      <button type="button" id="adminQrClose" class="btn btn-outline">Close</button>`);
+    // openModal clears old image URLs, so assign this one only after opening.
+    const localUrl=URL.createObjectURL(blob);
+    payoutQrAdminObjectUrl=localUrl;
+    document.getElementById('adminQrImage').src=localUrl;
+    document.getElementById('adminQrClose').onclick=closeModal;
+  }catch(e){toast(e.message,true);}
+}
+
 async function renderWithdraw(){
   const [w,policy,history]=await Promise.all([api('/api/finance/wallet'),api('/api/finance/payout-options'),api('/api/finance/transactions?type=WITHDRAWAL')]);
   let requestKey=crypto.randomUUID();
@@ -343,18 +422,21 @@ async function renderWithdraw(){
     <div class="grid2"><label class="field"><span class="label">Amount to receive (USD equivalent)</span><input id="wdAmount" class="input" type="number" min="${policy.withdrawalMin}" max="10000" step="0.01" placeholder="50.00" required></label>
       <label class="field"><span class="label">USDT network</span><select id="wdNetwork" class="select">${networkEntries.map(([code,v])=>`<option value="${escapeHtml(code)}">${escapeHtml(v.label)} — ${moneyFmt(v.fee)} fee</option>`).join('')}</select></label></div>
     <label class="field"><span class="label">Receiving USDT wallet address</span><input id="wdDest" class="input" maxlength="120" autocomplete="off" placeholder="0x... (BEP-20/ERC-20)" required></label>
+    ${payoutQrField('wd','Receiving wallet QR image')}
     <div id="wdQuote" class="notice">Enter an amount to calculate the total hold.</div>
     <div class="notice"><strong>Before you submit:</strong> Confirm your wallet address and network. The total amount, including fees, will be reserved from your available balance while our payout team reviews the request. You will receive a tracking reference and can follow its status in Withdrawal requests. Never share your private key or recovery phrase.</div>
     <button class="btn btn-primary" id="wdSubmit">Request USDT withdrawal</button>
   </form></section><section class="card card-pad" style="margin-top:16px"><div class="section-title" style="margin-bottom:14px">Withdrawal requests</div>${agentPayoutRows(history.transactions)}</section>`;
   const form=document.getElementById('withdrawForm'), q=document.getElementById('wdQuote');
+  const qrPicker=bindPayoutQrPicker('wd');
   function updateQuote(){const amount=Number(wdAmount.value),network=policy.networks[wdNetwork.value];
     q.innerHTML=amount>0&&network?payoutSummary(amount,network.fee):'Enter an amount to calculate the total hold.';
     wdDest.placeholder=wdNetwork.value==='TRC20'?'T... (Tron TRC-20 address)':'0x... (40 hexadecimal characters)';
   }
   wdAmount.addEventListener('input',updateQuote);wdNetwork.addEventListener('change',updateQuote);updateQuote();
   form.onsubmit=async e=>{e.preventDefault();wdSubmit.disabled=true;try{
-    const result=await api('/api/finance/withdrawals',{method:'POST',body:{amount:Number(wdAmount.value),network:wdNetwork.value,destination:wdDest.value.trim(),requestKey}});
+    const qrImage=await payoutQrPayload(qrPicker.input);
+    const result=await api('/api/finance/withdrawals',{method:'POST',body:{amount:Number(wdAmount.value),network:wdNetwork.value,destination:wdDest.value.trim(),requestKey,...(qrImage?{qrImage}:{})}});
     const notification=result.notification?.sent?'Telegram notification sent.':'Telegram alert not delivered — admin can still see and retry this request.';
     toast('Withdrawal request saved. '+notification);
     openModal(`<h3>Withdrawal request received</h3><p>Status: <strong>Awaiting manual processing</strong></p><p>Reference: <strong>${escapeHtml(result.transaction.reference)}</strong></p><p>Receive: ${moneyFmt(result.transaction.net)} · Held: ${moneyFmt(result.transaction.amount)}</p><p class="small muted">${escapeHtml(notification)}</p><button class="btn btn-primary" onclick="closeModal()">Close</button>`);
@@ -362,7 +444,7 @@ async function renderWithdraw(){
     const [w2,h2]=await Promise.all([api('/api/finance/wallet'),api('/api/finance/transactions?type=WITHDRAWAL')]);
     const box=form.closest('.card');box.nextElementSibling.innerHTML=`<div class="section-title" style="margin-bottom:14px">Withdrawal requests</div>${agentPayoutRows(h2.transactions)}`;
     const hero=content.querySelector('.soft-hero');hero.querySelector('.amount-large').textContent=moneyFmt(w2.wallet.available);
-    hero.querySelector('.small.muted').textContent='Funds on hold: '+moneyFmt(w2.wallet.pending); form.reset();updateQuote();
+    hero.querySelector('.small.muted').textContent='Funds on hold: '+moneyFmt(w2.wallet.pending); form.reset();qrPicker.reset();updateQuote();
   }catch(err){toast(err.message,true)}finally{wdSubmit.disabled=false}};
 }
 
@@ -376,11 +458,13 @@ async function renderCashout(){
     <div class="grid2"><label class="field"><span class="label">Amount player should receive (USD)</span><input id="coAmount" class="input" type="number" min="${policy.cashoutMin}" max="10000" step="0.01" placeholder="30.00" required></label>
     <label class="field"><span class="label">Payment platform</span><select id="coMethod" class="select">${methods.map(([code,v])=>`<option value="${escapeHtml(code)}">${escapeHtml(v.label)} — ${v.flatFee?usd(v.flatFee)+' flat fee':v.ratePercent+'% fee'}</option>`).join('')}</select></label></div>
     <label class="field"><span class="label" id="coDestLabel">Player tag / username</span><input id="coDest" class="input" maxlength="180" autocomplete="off" placeholder="Recipient tag or handle" required></label>
+    ${payoutQrField('co','Player tag / payment QR image')}
     <div id="coQuote" class="notice">Enter an amount to calculate the total hold.</div>
     <div class="notice"><strong>Before you submit:</strong> Check the recipient's details carefully. The requested amount and fee will be reserved from your available balance while our payout team reviews the request. You'll receive a tracking reference and can follow its status in Cashout requests.</div>
     <button class="btn btn-primary" id="coSubmit">Request player cashout</button>
   </form></section><section class="card card-pad" style="margin-top:16px"><div class="section-title" style="margin-bottom:14px">Cashout requests</div>${agentPayoutRows(history.transactions)}</section>`;
   const form=document.getElementById('cashoutForm'),q=document.getElementById('coQuote');
+  const qrPicker=bindPayoutQrPicker('co');
   function updateQuote(){const amount=Number(coAmount.value),method=policy.cashoutMethods[coMethod.value];
     const fee=method ? Math.round((method.flatFee+amount*method.ratePercent/100)*100)/100:0;
     q.innerHTML=amount>0&&method?payoutSummary(amount,fee):'Enter an amount to calculate the total hold.';
@@ -388,7 +472,8 @@ async function renderCashout(){
   }
   coAmount.addEventListener('input',updateQuote);coMethod.addEventListener('change',updateQuote);updateQuote();
   form.onsubmit=async e=>{e.preventDefault();coSubmit.disabled=true;try{
-    const result=await api('/api/finance/cashouts',{method:'POST',body:{amount:Number(coAmount.value),method:coMethod.value,destination:coDest.value.trim(),requestKey}});
+    const qrImage=await payoutQrPayload(qrPicker.input);
+    const result=await api('/api/finance/cashouts',{method:'POST',body:{amount:Number(coAmount.value),method:coMethod.value,destination:coDest.value.trim(),requestKey,...(qrImage?{qrImage}:{})}});
     const notification=result.notification?.sent?'Telegram notification sent.':'Telegram alert not delivered — admin can still see and retry this request.';
     toast('Player cashout request saved. '+notification);
     openModal(`<h3>Cashout request received</h3><p>Status: <strong>Awaiting manual processing</strong></p><p>Reference: <strong>${escapeHtml(result.transaction.reference)}</strong></p><p>Player receives: ${moneyFmt(result.transaction.net)} · Held: ${moneyFmt(result.transaction.amount)}</p><p class="small muted">${escapeHtml(notification)}</p><button class="btn btn-primary" onclick="closeModal()">Close</button>`);
@@ -396,7 +481,7 @@ async function renderCashout(){
     const [w2,h2]=await Promise.all([api('/api/finance/wallet'),api('/api/finance/transactions?type=CASHOUT')]);
     const box=form.closest('.card');box.nextElementSibling.innerHTML=`<div class="section-title" style="margin-bottom:14px">Cashout requests</div>${agentPayoutRows(h2.transactions)}`;
     const hero=content.querySelector('.soft-hero');hero.querySelector('.amount-large').textContent=moneyFmt(w2.wallet.available);
-    hero.querySelector('.small.muted').textContent='Funds on hold: '+moneyFmt(w2.wallet.pending);form.reset();updateQuote();
+    hero.querySelector('.small.muted').textContent='Funds on hold: '+moneyFmt(w2.wallet.pending);form.reset();qrPicker.reset();updateQuote();
   }catch(err){toast(err.message,true)}finally{coSubmit.disabled=false}};
 }
 
@@ -502,7 +587,8 @@ async function renderPayouts(){
   const pending=rows.filter(t=>t.status==='PENDING').length;
   content.innerHTML=`${pageHead('Payout requests','Review agent payout requests and record the outcome after each transfer.')}
   <section class="soft-hero" style="margin-bottom:16px"><div class="tiny muted">PENDING MANUAL PAYOUTS</div><h2>${pending} request(s) awaiting action</h2><p class="small muted">First complete the real transfer, then enter its external transaction reference and Mark Paid. Reject refunds all held funds.</p><button type="button" id="testTgBtn" class="btn btn-outline btn-sm">Send test Telegram alert</button></section>
-  <section class="card card-pad">${rows.length?`<div class="table-wrap"><table><thead><tr><th>Agent</th><th>Type</th><th>Receive</th><th>Fee</th><th>Total Held</th><th>Method</th><th>Destination</th><th>Status</th><th>Telegram</th><th>Reference</th><th>Actions</th></tr></thead><tbody>${rows.map(t=>`<tr><td>${escapeHtml(t.owner?.username||'')}</td><td>${escapeHtml(t.type)}</td><td>${moneyFmt(t.net)}</td><td>${moneyFmt(t.fee)}</td><td>${moneyFmt(t.amount)}</td><td>${escapeHtml(t.method||'—')}</td><td style="max-width:190px;overflow-wrap:anywhere">${escapeHtml(t.destination||'—')}</td><td>${statusPill(t.status)}</td><td>${t.payoutAlert?.sentAt?'<span class="pill good">Sent</span>':'<span class="pill warn">Unsent</span>'}</td><td class="tiny">${escapeHtml(t.reference)}</td><td>${t.status==='PENDING'?`<div class="row-actions"><button class="btn btn-good btn-sm" data-paid="${escapeHtml(t.id)}">Mark Paid</button><button class="btn btn-danger btn-sm" data-reject="${escapeHtml(t.id)}">Reject</button>${!t.payoutAlert?.sentAt?`<button class="btn btn-outline btn-sm" data-notify="${escapeHtml(t.id)}">Retry alert</button>`:''}</div>`:'—'}</td></tr>`).join('')}</tbody></table></div>`:'<div class="notice">No agent payout requests yet.</div>'}</section>`;
+  <section class="card card-pad">${rows.length?`<div class="table-wrap"><table><thead><tr><th>Agent</th><th>Type</th><th>Receive</th><th>Fee</th><th>Total Held</th><th>Method</th><th>Destination</th><th>Status</th><th>Telegram</th><th>Reference</th><th>Actions</th></tr></thead><tbody>${rows.map(t=>`<tr><td>${escapeHtml(t.owner?.username||'')}</td><td>${escapeHtml(t.type)}</td><td>${moneyFmt(t.net)}</td><td>${moneyFmt(t.fee)}</td><td>${moneyFmt(t.amount)}</td><td>${escapeHtml(t.method||'—')}</td><td style="max-width:190px;overflow-wrap:anywhere">${escapeHtml(t.destination||'—')}${t.metadata?.hasPayoutQr?`<div style="margin-top:7px"><button type="button" class="btn btn-outline btn-sm" data-view-payout-qr="${escapeHtml(t.id)}">View QR</button></div>`:''}</td><td>${statusPill(t.status)}</td><td>${t.payoutAlert?.sentAt?'<span class="pill good">Sent</span>':'<span class="pill warn">Unsent</span>'}</td><td class="tiny">${escapeHtml(t.reference)}</td><td>${t.status==='PENDING'?`<div class="row-actions"><button class="btn btn-good btn-sm" data-paid="${escapeHtml(t.id)}">Mark Paid</button><button class="btn btn-danger btn-sm" data-reject="${escapeHtml(t.id)}">Reject</button>${!t.payoutAlert?.sentAt?`<button class="btn btn-outline btn-sm" data-notify="${escapeHtml(t.id)}">Retry alert</button>`:''}</div>`:'—'}</td></tr>`).join('')}</tbody></table></div>`:'<div class="notice">No agent payout requests yet.</div>'}</section>`;
+  content.querySelectorAll('[data-view-payout-qr]').forEach(b=>b.onclick=()=>viewAdminPayoutQr(b.dataset.viewPayoutQr));
   document.getElementById('testTgBtn').onclick=async()=>{try{await api('/api/finance/admin/telegram/test',{method:'POST'});toast('Test message sent to Telegram.')}catch(err){toast(err.message,true)}};
   content.querySelectorAll('[data-paid]').forEach(b=>b.onclick=()=>payoutAction(b.dataset.paid,'approve'));
   content.querySelectorAll('[data-reject]').forEach(b=>b.onclick=()=>payoutAction(b.dataset.reject,'reject'));
