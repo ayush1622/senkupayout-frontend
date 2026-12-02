@@ -30,7 +30,7 @@ function toast(message, bad=false){
   const el=document.createElement('div');el.className='toast'+(bad?' bad':'');el.textContent=message;toastHost.appendChild(el);setTimeout(()=>el.remove(),3500);
 }
 function pageHead(title, subtitle=''){return `<div class="page-head"><h1 class="page-title">${escapeHtml(title)}</h1><p class="page-subtitle">${escapeHtml(subtitle)}</p></div>`}
-function statusPill(status){const s=String(status||'').toUpperCase();const cls=['SUCCEEDED','ACTIVE','OPEN'].includes(s)?'good':['PENDING','PROCESSING','CREATED'].includes(s)?'warn':['FAILED','REJECTED','SUSPENDED','CLOSED','EXPIRED'].includes(s)?'bad':'blue';return `<span class="pill ${cls}">${escapeHtml(s)}</span>`}
+function statusPill(status){const s=String(status||'').toUpperCase();const cls=['SUCCEEDED','APPROVED','ACTIVE','OPEN'].includes(s)?'good':['PENDING','PROCESSING','CREATED'].includes(s)?'warn':['FAILED','REJECTED','SUSPENDED','CLOSED','EXPIRED'].includes(s)?'bad':'blue';return `<span class="pill ${cls}">${escapeHtml(s)}</span>`}
 function dateFmt(v){try{return new Date(v).toLocaleString()}catch{return v||''}}
 function activeView(){return (location.hash||'#home').slice(1)}
 function setMenuOpen(open){
@@ -87,24 +87,55 @@ document.getElementById('logoutBtn').onclick=()=>{
 
 function txTable(rows, admin=false){
   if(!rows?.length)return '<div class="notice">No transactions yet.</div>';
-  return `<div class="table-wrap"><table><thead><tr><th>Date</th>${admin?'<th>Account</th>':''}<th>Type</th><th>Method</th><th>Amount</th><th>Fee</th><th>Net</th><th>Status</th><th>Reference</th></tr></thead><tbody>${rows.map(t=>`<tr><td>${escapeHtml(dateFmt(t.createdAt))}</td>${admin?`<td><strong>${escapeHtml(t.owner?.username||'—')}</strong><div class="tiny muted">${escapeHtml(t.owner?.role||'')}</div></td>`:''}<td>${escapeHtml(t.type)}</td><td>${escapeHtml(t.method||'—')}</td><td>${moneyFmt(t.amount)}</td><td>${moneyFmt(t.fee)}</td><td>${moneyFmt(t.net)}</td><td>${statusPill(t.status)}</td><td class="tiny">${escapeHtml(t.reference)}</td></tr>`).join('')}</tbody></table></div>`;
+  return `<div class="table-wrap"><table><thead><tr><th>Date</th>${admin?'<th>Account</th>':''}<th>Type</th><th>Method</th><th>Amount</th><th>Fee</th><th>Net</th><th>Status</th><th>Reference</th></tr></thead><tbody>${rows.map(t=>`<tr><td>${escapeHtml(dateFmt(t.createdAt))}</td>${admin?`<td><strong>${escapeHtml(t.owner?.username||'—')}</strong><div class="tiny muted">${escapeHtml(t.owner?.role||'')}</div></td>`:''}<td>${escapeHtml(t.type)}</td><td>${escapeHtml(t.method||'—')}</td><td>${moneyFmt(t.amount)}</td><td>${moneyFmt(t.fee)}</td><td>${moneyFmt(t.net)}</td><td>${t.type==='DEPOSIT' && t.status==='SUCCEEDED'?statusPill('APPROVED'):statusPill(t.status)}</td><td class="tiny">${escapeHtml(t.reference)}</td></tr>`).join('')}</tbody></table></div>`;
+}
+
+// This cannot approve a payment from a screenshot; the backend rechecks the
+// actual BytePayout deposit with verified reference, method, amount and owner.
+function wirePaymentReconcile(){
+  content.querySelectorAll('[data-refresh-payments]').forEach(button=>{
+    button.onclick=async()=>{
+      button.disabled=true;
+      const original=button.textContent;
+      button.textContent='Checking provider…';
+      try{
+        const path=me.role==='ADMIN'?'/api/finance/admin/reconcile-deposits':'/api/finance/reconcile-deposits';
+        let found=0, checked=0, updated=0, failed=0, eligible=0;
+        // Several short batches cover older pending payments without exceeding
+        // BytePayout's API limit or risking a long HTTP timeout.
+        for(let batch=0;batch<(me.role==='ADMIN'?4:3);batch++){
+          const data=await api(path,{method:'POST'});
+          const r=data.reconciliation||{};
+          found=r.found||0; eligible=r.eligible||0;
+          checked+=r.checked||0; updated+=r.updated||0; failed+=r.failed||0;
+          if(!r.remainingUnchecked || !r.checked)break;
+        }
+        const message=!found?'No matching pending deposits found in SenkuPayout. Check the reference.':checked===0?'No eligible deposits to check yet, or another check is running.':`${checked} deposits checked; ${updated} status changes; ${failed} checks failed.`;
+        toast(message,failed>0);
+        await renderCurrent();
+      }catch(err){toast(err.message,true)}
+      finally{if(button.isConnected){button.disabled=false;button.textContent=original}}
+    };
+  });
 }
 
 async function renderHome(){
   if(me.role==='ADMIN')return renderAdminHome();
   const d=await api('/api/finance/dashboard');
   content.innerHTML=`${pageHead(`Good ${new Date().getHours()<12?'morning':new Date().getHours()<18?'afternoon':'evening'}, ${me.displayName||me.username}`,'Your SenkuPayout overview.')}
-  <div class="balance-grid"><section class="blue-hero"><div class="tiny" style="opacity:.8;font-weight:800">AVAILABLE BALANCE</div><div class="amount-large">${moneyFmt(d.wallet.available)}</div><div class="quick-actions">${(NAV[me.role]||[]).filter(x=>['deposit','withdraw','cashout','transactions'].includes(x[0])).map(([v,i,l])=>`<button class="quick" data-go="${v}"><div style="font-size:20px">${i}</div><strong>${l}</strong></button>`).join('')}</div></section><div class="stat-stack"><div class="card stat-card"><div class="stat-label">Pending</div><div class="stat-value">${d.pendingCount}</div></div><div class="card stat-card"><div class="stat-label">This month</div><div class="stat-value">${moneyFmt(d.thisMonth)}</div></div></div></div>
+  <div style="display:flex;justify-content:flex-end;margin-bottom:10px"><button class="btn btn-outline btn-sm" data-refresh-payments>Check BytePayout payments</button></div><div class="balance-grid"><section class="blue-hero"><div class="tiny" style="opacity:.8;font-weight:800">AVAILABLE BALANCE</div><div class="amount-large">${moneyFmt(d.wallet.available)}</div><div class="quick-actions">${(NAV[me.role]||[]).filter(x=>['deposit','withdraw','cashout','transactions'].includes(x[0])).map(([v,i,l])=>`<button class="quick" data-go="${v}"><div style="font-size:20px">${i}</div><strong>${l}</strong></button>`).join('')}</div></section><div class="stat-stack"><div class="card stat-card"><div class="stat-label">Pending</div><div class="stat-value">${d.pendingCount}</div></div><div class="card stat-card"><div class="stat-label">This month</div><div class="stat-value">${moneyFmt(d.thisMonth)}</div></div></div></div>
   <section class="card card-pad" style="margin-top:18px"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px"><div><div class="section-title">Recent activity</div><div class="small muted">Latest balance activity</div></div><button class="btn btn-outline btn-sm" data-go="transactions">See all →</button></div>${txTable(d.recent)}</section>`;
   content.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>location.hash=b.dataset.go);
+  wirePaymentReconcile();
 }
 
 async function renderAdminHome(){
   const d=await api('/api/admin/dashboard');
   content.innerHTML=`${pageHead('Admin dashboard','Manage SenkuPayout accounts, transactions and operations.')}
   <div class="grid4"><div class="card stat-card"><div class="stat-label">Agents</div><div class="stat-value">${d.agents}</div></div><div class="card stat-card"><div class="stat-label">Users</div><div class="stat-value">${d.users}</div></div><div class="card stat-card"><div class="stat-label">Pending deposits</div><div class="stat-value">${d.pendingDeposits}</div></div><div class="card stat-card"><div class="stat-label">Approved deposits</div><div class="stat-value">${d.approvedDeposits}</div></div></div>
-  <div class="grid3" style="margin-top:14px"><div class="card stat-card"><div class="stat-label">Month volume</div><div class="stat-value">${moneyFmt(d.monthVolume)}</div></div><div class="card stat-card"><div class="stat-label">Agent commissions</div><div class="stat-value">${moneyFmt(d.agentCommissions)}</div></div><div class="card stat-card"><div class="stat-label">Estimated platform revenue</div><div class="stat-value">${moneyFmt(d.estimatedPlatformRevenue)}</div></div></div>
-  <section class="card card-pad" style="margin-top:18px"><div class="section-title" style="margin-bottom:14px">Recent transactions</div>${txTable(d.recent,true)}</section>`;
+  <div class="grid3" style="margin-top:14px"><div class="card stat-card"><div class="stat-label">Month volume</div><div class="stat-value">${moneyFmt(d.monthVolume)}</div></div><div class="card stat-card"><div class="stat-label">Agent commissions</div><div class="stat-value">${moneyFmt(d.agentCommissions)}</div></div><div class="card stat-card"><div class="stat-label">Site fees before BytePayout costs</div><div class="stat-value">${moneyFmt(d.estimatedPlatformRevenue)}</div></div></div>
+  <section class="card card-pad" style="margin-top:18px"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px"><div class="section-title">Recent transactions</div><button class="btn btn-outline btn-sm" data-refresh-payments>Check BytePayout payments</button></div>${txTable(d.recent,true)}</section>`;
+  wirePaymentReconcile();
 }
 
 // The server's deposit fee precedence: account override first, method fallback.
@@ -112,7 +143,7 @@ async function renderAdminHome(){
 // BytePayout merchant processing fee.
 function depositEffectiveFeeBps(method) {
   const accountFee = Number(me?.depositFeeBps);
-  return Number.isFinite(accountFee) && accountFee > 0
+  return Number.isFinite(accountFee) && accountFee >= 0
     ? accountFee
     : (Number(method?.feeBps) || 0);
 }
@@ -265,7 +296,7 @@ async function loadPublicDepositLink() {
 // Only AGENT accounts have these views; the backend enforces that too.
 function agentPayoutRows(rows) {
   if (!rows.length) return '<div class="notice">No payout requests yet.</div>';
-  return `<div class="table-wrap"><table><thead><tr><th>Requested</th><th>Type</th><th>Receive</th><th>Fee</th><th>Total Held</th><th>Method</th><th>Status</th><th>Reference</th></tr></thead><tbody>${rows.map(t=>`<tr><td>${escapeHtml(dateFmt(t.createdAt))}</td><td>${escapeHtml(t.type)}</td><td>${moneyFmt(t.net)}</td><td>${moneyFmt(t.fee)}</td><td>${moneyFmt(t.amount)}</td><td>${escapeHtml(t.method)}</td><td>${statusPill(t.status)}</td><td class="tiny">${escapeHtml(t.reference)}</td></tr>`).join('')}</tbody></table></div>`;
+  return `<div class="table-wrap"><table><thead><tr><th>Requested</th><th>Type</th><th>Receive</th><th>Fee</th><th>Total Held</th><th>Method</th><th>Status</th><th>Reference</th></tr></thead><tbody>${rows.map(t=>`<tr><td>${escapeHtml(dateFmt(t.createdAt))}</td><td>${escapeHtml(t.type)}</td><td>${moneyFmt(t.net)}</td><td>${moneyFmt(t.fee)}</td><td>${moneyFmt(t.amount)}</td><td>${escapeHtml(t.method)}</td><td>${t.type==='DEPOSIT' && t.status==='SUCCEEDED'?statusPill('APPROVED'):statusPill(t.status)}</td><td class="tiny">${escapeHtml(t.reference)}</td></tr>`).join('')}</tbody></table></div>`;
 }
 function usd(n){return moneyFmt(n)}
 function payoutSummary(amount, fee){return `Amount to receive: <strong>${usd(amount)}</strong> · Fee: <strong>${usd(fee)}</strong> · Total held: <strong>${usd(amount+fee)}</strong>`}
@@ -345,7 +376,8 @@ async function renderRecharge(){
 async function renderTransactions(){
   const endpoint=me.role==='ADMIN'?'/api/finance/admin/transactions':'/api/finance/transactions';
   const d=await api(endpoint);
-  content.innerHTML=`${pageHead('Transactions','Every deposit and commission in one place.')}<section class="soft-hero" style="margin-bottom:16px"><div class="tiny muted">TRANSACTIONS</div><h2 style="margin:7px 0">Your payment history</h2><p class="small muted">Records are generated by the backend, not the browser.</p></section><section class="card card-pad">${txTable(d.transactions,me.role==='ADMIN')}</section>`;
+  content.innerHTML=`${pageHead('Transactions','Every deposit and commission in one place.')}<section class="soft-hero" style="margin-bottom:16px"><div class="tiny muted">TRANSACTIONS</div><h2 style="margin:7px 0">Your payment history</h2><p class="small muted">Records are generated by the backend, not the browser.</p><button class="btn btn-outline btn-sm" style="margin-top:12px" data-refresh-payments>Check BytePayout payments</button></section><section class="card card-pad">${txTable(d.transactions,me.role==='ADMIN')}</section>`;
+  wirePaymentReconcile();
 }
 
 function accountForm(role, agents=[]){
